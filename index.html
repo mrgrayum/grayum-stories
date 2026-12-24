@@ -19,9 +19,6 @@
     <button id="btn-search" class="icon-btn" aria-label="Search" title="Search">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/></svg>
     </button>
-    <button id="btn-surprise" class="icon-btn" aria-label="Surprise me" title="Surprise me — a random story">
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.2" cy="8.2" r="1.4" fill="currentColor" stroke="none"/><circle cx="15.8" cy="15.8" r="1.4" fill="currentColor" stroke="none"/><circle cx="15.8" cy="8.2" r="1.4" fill="currentColor" stroke="none"/><circle cx="8.2" cy="15.8" r="1.4" fill="currentColor" stroke="none"/></svg>
-    </button>
     <button id="btn-queue" class="icon-btn" aria-label="Up next" title="Up next">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><polygon points="3,5 7,7 3,9" fill="currentColor" stroke="none"/><polygon points="3,11 7,13 3,15" fill="currentColor" stroke="none"/><polygon points="3,17 7,19 3,21" fill="currentColor" stroke="none"/></svg>
       <span id="queue-badge" class="badge" hidden>0</span>
@@ -91,22 +88,8 @@
   <section id="view-stories" class="view" hidden>
     <div class="stories-head">
       <h2 class="section-title">Stories</h2>
-      <label class="switch-row">
-        <span>Story intros</span>
-        <span class="switch"><input type="checkbox" data-intros-toggle checked><span class="track-ui"></span></span>
-      </label>
     </div>
-    <p class="view-note">Each story plays just its own part of the recording. Tap + Queue to line stories up back to back.</p>
-    <div class="mode-bar" role="group" aria-label="Story playback mode">
-      <span class="mode-label">Play</span>
-      <div class="mode-seg">
-        <button class="mode-btn" data-mode="single">Single</button>
-        <button class="mode-btn" data-mode="order">In order</button>
-        <button class="mode-btn" data-mode="shuffle">Shuffle</button>
-        <button class="mode-btn" data-mode="loop">Loop</button>
-        <button class="mode-btn" data-mode="repeat">Repeat</button>
-      </div>
-    </div>
+    <p class="view-note">Each story plays just its own part of the recording. Tap a story to play it, or tap + Queue to line stories up back to back.</p>
     <div id="story-list"></div>
   </section>
 
@@ -147,10 +130,6 @@
   </div>
   <div id="queue-list" class="queue-list"></div>
   <div class="queue-foot">
-    <label class="switch-row">
-      <span>Story intros</span>
-      <span class="switch"><input type="checkbox" data-intros-toggle checked><span class="track-ui"></span></span>
-    </label>
     <div class="queue-actions">
       <button id="queue-play" class="btn-gold">Play queue</button>
       <button id="queue-clear" class="btn-quiet">Clear</button>
@@ -160,8 +139,10 @@
 
 <!-- MINI PLAYER -->
 <div id="player" class="player" hidden>
-  <div class="player-progress" id="player-progress" role="slider" aria-label="Seek">
-    <div class="player-progress-fill" id="player-progress-fill"></div>
+  <div class="player-scrub">
+    <span id="p-elapsed" class="scrub-time">0:00</span>
+    <input id="p-seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Seek through the current item">
+    <span id="p-total" class="scrub-time">0:00</span>
   </div>
   <div class="player-main">
     <button id="p-play" class="big-play small" aria-label="Play or pause">
@@ -170,31 +151,50 @@
     </button>
     <div class="player-meta">
       <div class="player-title" id="p-title">—</div>
-      <div class="player-sub"><span id="p-sub">—</span> · <span id="p-time">0:00 / 0:00</span></div>
+      <div class="player-sub"><span id="p-sub">—</span></div>
     </div>
-    <div class="player-controls">
-      <button id="p-back" class="icon-btn" aria-label="Back 15 seconds" title="Back 15 seconds">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4L7 8l4 4"/><path d="M7 8h6a5 5 0 0 1 0 10h-3"/></svg>
-      </button>
-      <button id="p-fwd" class="icon-btn" aria-label="Forward 15 seconds" title="Forward 15 seconds">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4l4 4-4 4"/><path d="M17 8h-6a5 5 0 0 0 0 10h3"/></svg>
-      </button>
-      <button id="p-next" class="icon-btn" aria-label="Next" title="Next">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><polygon points="5,4 15,12 5,20"/><rect x="16" y="4" width="3" height="16"/></svg>
-      </button>
-      <select id="p-speed" class="speed-select" aria-label="Playback speed" title="Playback speed">
-        <option value="0.75">0.75×</option>
-        <option value="1" selected>1×</option>
-        <option value="1.25">1.25×</option>
-        <option value="1.5">1.5×</option>
-        <option value="1.75">1.75×</option>
-        <option value="2">2×</option>
-      </select>
-      <button id="p-queue" class="icon-btn" aria-label="Up next" title="Up next">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><polygon points="3,5 7,7 3,9" fill="currentColor" stroke="none"/><polygon points="3,11 7,13 3,15" fill="currentColor" stroke="none"/><polygon points="3,17 7,19 3,21" fill="currentColor" stroke="none"/></svg>
-        <span id="queue-badge-2" class="badge" hidden>0</span>
-      </button>
+    <button id="p-queue" class="icon-btn" aria-label="Up next" title="Up next">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><polygon points="3,5 7,7 3,9" fill="currentColor" stroke="none"/><polygon points="3,11 7,13 3,15" fill="currentColor" stroke="none"/><polygon points="3,17 7,19 3,21" fill="currentColor" stroke="none"/></svg>
+      <span id="queue-badge-2" class="badge" hidden>0</span>
+    </button>
+  </div>
+  <div class="player-controls">
+    <button id="p-prev" class="icon-btn" aria-label="Previous" title="Previous">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor"><rect x="5" y="4" width="3" height="16"/><polygon points="20,4 10,12 20,20"/></svg>
+    </button>
+    <button id="p-back" class="icon-btn" aria-label="Back 15 seconds" title="Back 15 seconds">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4L7 8l4 4"/><path d="M7 8h6a5 5 0 0 1 0 10h-3"/></svg>
+    </button>
+    <button id="p-stop" class="icon-btn" aria-label="Stop" title="Stop — back to the beginning">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
+    </button>
+    <button id="p-fwd" class="icon-btn" aria-label="Forward 15 seconds" title="Forward 15 seconds">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4l4 4-4 4"/><path d="M17 8h-6a5 5 0 0 0 0 10h3"/></svg>
+    </button>
+    <button id="p-next" class="icon-btn" aria-label="Next" title="Next">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor"><polygon points="4,4 14,12 4,20"/><rect x="16" y="4" width="3" height="16"/></svg>
+    </button>
+    <select id="p-speed" class="speed-select" aria-label="Playback speed" title="Playback speed">
+      <option value="0.75">0.75×</option>
+      <option value="1" selected>1×</option>
+      <option value="1.25">1.25×</option>
+      <option value="1.5">1.5×</option>
+      <option value="1.75">1.75×</option>
+      <option value="2">2×</option>
+    </select>
+  </div>
+  <div class="player-settings">
+    <div class="mode-seg compact" role="group" aria-label="Story playback mode">
+      <button class="mode-btn" data-mode="single">Single</button>
+      <button class="mode-btn" data-mode="order">In order</button>
+      <button class="mode-btn" data-mode="shuffle">Shuffle</button>
+      <button class="mode-btn" data-mode="loop">Loop</button>
+      <button class="mode-btn" data-mode="repeat">Repeat</button>
     </div>
+    <label class="switch-row compact">
+      <span>Intros</span>
+      <span class="switch"><input type="checkbox" data-intros-toggle checked><span class="track-ui"></span></span>
+    </label>
   </div>
 </div>
 

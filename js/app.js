@@ -76,11 +76,13 @@ function itemForKey(key) {
 const audio = new Audio();
 audio.preload = 'auto';
 
-let cur = null;        // { item, phase:'intro'|'main', bounded, atEnd, context:'section'|'queue', section }
+let cur = null;        // { item, phase:'intro'|'main', bounded, atEnd, context:'section'|'queue'|'single', section, stopped }
 let queueMode = false;
 let pendingSeek = null;
 let pendingPlay = false;
 let lastPosSave = 0;
+let shuffleHistory = []; // story ids played before the current one, in Shuffle mode (for Previous)
+let scrubbing = false;   // true while the listener is dragging the seek slider
 
 function sectionOf(item) {
   return item.kind === 'story' ? 'stories' : item.kind === 'episode' ? 'episodes' : 'recordings';
@@ -88,6 +90,13 @@ function sectionOf(item) {
 
 function playItem(item, opts) {
   opts = opts || {};
+  // In Shuffle mode, remember where we came from so Previous can walk back.
+  if (cur && cur.item && cur.item.kind === 'story' && item.kind === 'story' &&
+      cur.item.id !== item.id && (opts.context || 'section') === 'section' &&
+      (S.storyMode || 'order') === 'shuffle' && !opts.noHistory) {
+    shuffleHistory.push(cur.item.id);
+    if (shuffleHistory.length > 100) shuffleHistory.shift();
+  }
   savePosition();
   const resume = opts.resume !== false;
   const saved = resume ? S.positions[item.key] : null;
@@ -124,12 +133,13 @@ function setSrc(src) {
   audio.playbackRate = S.speed || 1;
 }
 
-function startMain(startAt) {
+function startMain(startAt, autoplay) {
   if (!cur) return;
   cur.phase = 'main';
   setSrc(cur.item.src);
   pendingSeek = startAt;
-  pendingPlay = true; // play only after the seek lands, so a story never starts from the top of its track file
+  // play only after the seek lands, so a story never starts from the top of its track file
+  pendingPlay = autoplay !== false;
 }
 
 audio.addEventListener('loadedmetadata', () => {
@@ -146,18 +156,23 @@ audio.addEventListener('loadedmetadata', () => {
 });
 
 audio.addEventListener('ended', () => {
+  updatePlayIcon();
   if (!cur) return;
-  if (cur.phase === 'intro') { startMain(cur.item.start); return; }
+  if (cur.phase === 'intro') { startMain(cur.item.start, !cur.stopped); return; }
   finishCurrent();
 });
 
 audio.addEventListener('error', () => {
   if (!cur) return;
-  if (cur.phase === 'intro') { startMain(cur.item.start); } // missing intro clip — go straight to the story
+  if (cur.phase === 'intro') { startMain(cur.item.start, !cur.stopped); } // missing intro clip — go straight to the story
 });
 
-audio.addEventListener('play', () => { updatePlayerUI(); updateMediaSession(); });
-audio.addEventListener('pause', () => { savePosition(); updatePlayerUI(); });
+/* The play/pause icon is driven by the audio element's real events, so it
+   always matches what is actually playing, wherever playback started. */
+audio.addEventListener('play', () => { updatePlayIcon(); updatePlayerUI(); updateMediaSession(); });
+audio.addEventListener('playing', () => { updatePlayIcon(); });
+audio.addEventListener('waiting', () => { updatePlayIcon(); });
+audio.addEventListener('pause', () => { savePosition(); updatePlayIcon(); updatePlayerUI(); });
 
 audio.addEventListener('timeupdate', () => {
   if (!cur || cur.phase !== 'main') { updateProgress(); return; }
@@ -174,7 +189,7 @@ audio.addEventListener('timeupdate', () => {
 });
 
 function savePosition() {
-  if (!cur || cur.phase !== 'main' || !isFinite(audio.duration) || audio.duration === 0) return;
+  if (!cur || cur.stopped || cur.phase !== 'main' || !isFinite(audio.duration) || audio.duration === 0) return;
   const it = cur.item, t = audio.currentTime;
   if (it.kind === 'story') {
     if (t > it.freshStart + 3 && t < it.end - 3) S.positions[it.key] = { t, at: Date.now() };
@@ -280,6 +295,14 @@ function restAtEnd(item) {
 function togglePlay() {
   if (!cur) return;
   if (audio.paused) {
+    if (cur.stopped) {
+      // After Stop: play again from the item's beginning (intro first, if on).
+      cur.stopped = false;
+      if (cur.phase === 'main' && pendingSeek != null) { pendingPlay = true; updatePlayerUI(); return; }
+      audio.play().catch(() => {});
+      updatePlayerUI();
+      return;
+    }
     if (cur.phase === 'main' && cur.item.kind === 'story' && cur.atEnd) {
       if (cur.context === 'single') {
         // Single play rests at the end; pressing play again restarts this story's window.
@@ -407,26 +430,26 @@ function isPlaying(key) { return cur && cur.item.key === key && cur.phase === 'm
 function renderEpisodes() {
   $('episode-list').innerHTML = EPISODES.map(ep => {
     const it = episodeItem(ep);
-    return '<div class="row' + (isPlaying(it.key) ? ' playing' : '') + '" data-play-ep="' + ep.n + '">' +
+    return '<div class="row tappable' + (isPlaying(it.key) ? ' playing' : '') + '" data-play-ep="' + ep.n + '" role="button" aria-label="Play episode ' + ep.n + '">' +
       '<span class="row-num">' + ep.n + '</span>' +
       '<span class="row-main"><span class="row-title">' + esc(ep.title) + '</span>' +
       '<span class="row-sub" style="display:block">Episode ' + ep.n + ' · ' + fmt(ep.dur) + '</span>' +
       rowProgressHTML(it) + '</span>' +
       (S.listened[it.key] ? '<span class="check" title="Listened">✓</span>' : '') +
-      '<button class="row-play" data-play-ep="' + ep.n + '" aria-label="Play episode ' + ep.n + '">' + playBtnSVG() + '</button></div>';
+      '</div>';
   }).join('');
 }
 
 function renderTracks() {
   $('track-list').innerHTML = TRACKS.map(tr => {
     const it = trackItem(tr);
-    return '<div class="row' + (isPlaying(it.key) ? ' playing' : '') + '">' +
+    return '<div class="row tappable' + (isPlaying(it.key) ? ' playing' : '') + '" data-play-track="' + tr.n + '" role="button" aria-label="Play track ' + tr.n + '">' +
       '<span class="row-num">' + tr.n + '</span>' +
       '<span class="row-main"><span class="row-title">' + esc(tr.title) + '</span>' +
       '<span class="row-sub" style="display:block">Track ' + tr.n + ' · ' + fmt(tr.dur) + '</span>' +
       rowProgressHTML(it) + '</span>' +
       (S.listened[it.key] ? '<span class="check" title="Listened">✓</span>' : '') +
-      '<button class="row-play" data-play-track="' + tr.n + '" aria-label="Play track ' + tr.n + '">' + playBtnSVG() + '</button></div>';
+      '</div>';
   }).join('');
 }
 
@@ -441,9 +464,8 @@ function renderStories() {
     const rows = byChapter.get(ch).map(st => {
       const it = storyItem(st);
       const inQ = S.queue.includes(st.id);
-      return '<div class="row' + (isPlaying(it.key) ? ' playing' : '') + '">' +
-        '<button class="row-play" data-play-story="' + st.id + '" aria-label="Play ' + esc(st.title) + '">' + playBtnSVG() + '</button>' +
-        '<span class="row-main" data-open-story="' + st.id + '" style="cursor:pointer"><span class="row-title">' + esc(st.title) + '</span>' +
+      return '<div class="row tappable' + (isPlaying(it.key) ? ' playing' : '') + '" data-play-story="' + st.id + '" role="button" aria-label="Play ' + esc(st.title) + '">' +
+        '<span class="row-main"><span class="row-title">' + esc(st.title) + '</span>' +
         '<span class="row-sub" style="display:block">' + fmt(st.end - st.start) + ' · Track ' + st.track + '</span>' +
         rowProgressHTML(it) + '</span>' +
         (S.listened[it.key] ? '<span class="check" title="Listened">✓</span>' : '') +
@@ -537,6 +559,7 @@ function renderQueue() {
     }).join('');
   }
   updateQueueBadges();
+  updateNavButtons();
 }
 
 function renderLists() {
@@ -563,13 +586,80 @@ function viewWindow() {
   return [0, isFinite(audio.duration) ? audio.duration : it.len];
 }
 
+/* The span the seek slider covers right now: the intro clip during the
+   intro phase, the story's window for a story, the whole file otherwise. */
+function scrubWindow() {
+  if (!cur) return [0, 0];
+  if (cur.phase === 'intro') return [0, isFinite(audio.duration) ? audio.duration : 0];
+  return viewWindow();
+}
+
+function paintSeek() {
+  const el = $('p-seek');
+  const max = parseFloat(el.max) || 0, v = parseFloat(el.value) || 0;
+  const pct = max > 0 ? Math.max(0, Math.min(100, (v / max) * 100)) : 0;
+  el.style.backgroundImage = 'linear-gradient(90deg, var(--gold) ' + pct + '%, var(--surface-2) ' + pct + '%)';
+}
+
 function updateProgress() {
   if (!cur) return;
-  const [a, b] = viewWindow();
+  const [a, b] = scrubWindow();
   const t = audio.currentTime || 0;
-  const pct = b > a ? Math.max(0, Math.min(100, ((t - a) / (b - a)) * 100)) : 0;
-  $('player-progress-fill').style.width = pct + '%';
-  $('p-time').textContent = fmt(Math.max(0, t - a)) + ' / ' + fmt(b - a);
+  const span = Math.max(0, b - a);
+  const el = $('p-seek');
+  el.max = span.toFixed(1);
+  el.disabled = span <= 0;
+  if (!scrubbing) {
+    el.value = String(Math.max(0, Math.min(span, t - a)));
+    $('p-elapsed').textContent = fmt(Math.max(0, t - a));
+  }
+  $('p-total').textContent = fmt(span);
+  paintSeek();
+  updatePlayIcon();
+  updateNavButtons();
+}
+
+/* Icon state comes from the audio element itself: playing → pause icon,
+   paused/ended → play icon. Called from the play/pause/playing/ended
+   events and from timeupdate, so it converges to reality no matter
+   which control started or stopped playback. */
+function updatePlayIcon() {
+  if (!cur) return;
+  const playing = !audio.paused && !audio.ended;
+  $('p-play-icon').hidden = playing;
+  $('p-pause-icon').hidden = !playing;
+}
+
+function updateNavButtons() {
+  const prev = $('p-prev'), next = $('p-next');
+  if (!prev || !next) return;
+  let canPrev = false, canNext = false;
+  if (cur) {
+    const item = cur.item;
+    const intoItem = cur.phase === 'main'
+      ? audio.currentTime - (item.kind === 'story' ? item.freshStart : 0) : 0;
+    if (cur.context === 'single') {
+      // Fact of the Day single play: there is no next or previous by design.
+    } else if (cur.context === 'queue' && queueMode) {
+      const idx = S.queue.indexOf(item.id);
+      canNext = idx >= 0 ? idx < S.queue.length - 1 : S.queue.length > 0;
+      canPrev = false;
+    } else if (item.kind === 'story') {
+      const mode = S.storyMode || 'order';
+      const i = STORIES.findIndex(s => s.id === item.id);
+      if (mode === 'repeat') canNext = true;
+      else if (mode === 'shuffle') canNext = STORIES.length > 1;
+      else if (mode === 'loop') canNext = true;
+      else if (mode === 'order') canNext = i >= 0 && i < STORIES.length - 1;
+      // 'single': canNext stays false
+      canPrev = i > 0 || intoItem > 3 || (mode === 'shuffle' && shuffleHistory.length > 0);
+    } else {
+      canNext = !!nextInSection(item);
+      canPrev = !!prevInSection(item) || intoItem > 3;
+    }
+  }
+  prev.disabled = !canPrev;
+  next.disabled = !canNext;
 }
 
 function updatePlayerUI() {
@@ -577,8 +667,7 @@ function updatePlayerUI() {
   const it = cur.item;
   $('p-title').textContent = cur.phase === 'intro' ? it.title + ' — intro' : it.title;
   $('p-sub').textContent = it.sub;
-  $('p-play-icon').hidden = !audio.paused;
-  $('p-pause-icon').hidden = audio.paused;
+  updatePlayIcon();
   updateProgress();
 }
 
@@ -611,6 +700,7 @@ if ('mediaSession' in navigator) {
   ms.setActionHandler('seekforward', () => seekBy(15));
   ms.setActionHandler('previoustrack', () => prevAction());
   ms.setActionHandler('nexttrack', () => nextAction());
+  try { ms.setActionHandler('stop', () => stopAction()); } catch (e) {}
 }
 
 function seekBy(delta) {
@@ -621,11 +711,47 @@ function seekBy(delta) {
   audio.currentTime = Math.max(lo, Math.min(hi - 0.2, audio.currentTime + delta));
   updateProgress();
 }
+/* Manual Next in queue context: consume the head and move on, exactly like
+   auto-advance, except a skipped story is not marked Listened. */
+function queueAdvance() {
+  if (!cur) return;
+  const item = cur.item;
+  if (S.queue.length && S.queue[0] === item.id) { S.queue.shift(); save(); }
+  renderQueue();
+  const nxtId = S.queue[0];
+  if (nxtId != null) {
+    const st = storyById.get(nxtId);
+    if (st) { playItem(storyItem(st), { context: 'queue' }); queueMode = true; return; }
+  }
+  queueMode = false;
+  restAtEnd(item);
+}
+
 function nextAction() {
   if (!cur) return;
   if (cur.context === 'single') return; // single play never advances to another item
-  if (cur.context === 'queue' && queueMode) { finishCurrent(); return; }
-  const nxt = nextInSection(cur.item);
+  if (cur.context === 'queue' && queueMode) { queueAdvance(); return; }
+  const item = cur.item;
+  if (item.kind === 'story') {
+    // Manual Next follows the Stories playback mode, like auto-advance does.
+    const mode = S.storyMode || 'order';
+    if (mode === 'single') return;
+    if (mode === 'repeat') {
+      const st = storyById.get(item.id);
+      if (st) playItem(storyItem(st), { context: 'section', startAt: st.start, resume: false });
+      return;
+    }
+    if (mode === 'shuffle') {
+      const pool = STORIES.filter(s => s.id !== item.id);
+      if (pool.length) playItem(storyItem(pool[Math.floor(Math.random() * pool.length)]), { context: 'section' });
+      return;
+    }
+    if (mode === 'loop') {
+      playItem(nextInSection(item) || storyItem(STORIES[0]), { context: 'section' });
+      return;
+    }
+  }
+  const nxt = nextInSection(item);
   if (nxt) playItem(nxt, { context: 'section' });
 }
 function prevAction() {
@@ -633,12 +759,53 @@ function prevAction() {
   const it = cur.item;
   const startRef = it.kind === 'story' ? it.freshStart : 0;
   if (cur.phase === 'main' && audio.currentTime - startRef > 3) {
+    // well into the item: Previous first restarts it
     audio.currentTime = it.kind === 'story' ? (cur.bounded ? it.start : it.freshStart) : 0;
+    updateProgress();
     return;
   }
   if (cur.context === 'single') return; // single play never jumps to another story
+  if (cur.context === 'queue' && queueMode) return; // no previous in queue context
+  if (it.kind === 'story' && (S.storyMode || 'order') === 'shuffle' && shuffleHistory.length) {
+    const prevId = shuffleHistory.pop();
+    const st = storyById.get(prevId);
+    if (st) { playItem(storyItem(st), { context: 'section', noHistory: true }); return; }
+  }
   const prv = prevInSection(it);
   if (prv) playItem(prv, { context: 'section' });
+}
+
+/* Stop: halt, rewind the item to its very beginning, and erase the saved
+   resume position, so the next play starts fresh. A Listened checkmark,
+   if the item was finished before, stays. */
+function stopAction() {
+  if (!cur) return;
+  const item = cur.item;
+  const context = cur.context, section = cur.section;
+  audio.pause();
+  delete S.positions[item.key];
+  save();
+  const wantIntro = item.kind === 'story' && S.intros;
+  const wasIntro = cur.phase === 'intro';
+  cur = {
+    item, phase: wantIntro ? 'intro' : 'main', bounded: item.kind === 'story',
+    atEnd: false, context, section, stopped: true
+  };
+  if (wantIntro) {
+    if (wasIntro) {
+      try { audio.currentTime = 0; } catch (e) {}
+    } else {
+      setSrc(introSrc(item.id)); // rest paused at the top of the intro
+    }
+  } else {
+    setSrc(item.src);
+    pendingSeek = item.start;
+    pendingPlay = false;
+  }
+  updatePlayerUI();
+  updateProgress();
+  renderLists();
+  renderContinue();
 }
 
 /* ---------------- search ---------------- */
@@ -771,13 +938,10 @@ $('queue-play').addEventListener('click', playQueue);
 $('queue-clear').addEventListener('click', clearQueue);
 $('story-back').addEventListener('click', closeStory);
 $('btn-search').addEventListener('click', () => { showView('search'); ensureSearchIndex(); setTimeout(() => $('search-input').focus(), 50); });
-$('btn-surprise').addEventListener('click', () => {
-  const st = STORIES[Math.floor(Math.random() * STORIES.length)];
-  openStory(st.id);
-  playItem(storyItem(st), { context: 'section' });
-});
 $('p-play').addEventListener('click', togglePlay);
+$('p-prev').addEventListener('click', prevAction);
 $('p-next').addEventListener('click', nextAction);
+$('p-stop').addEventListener('click', stopAction);
 $('p-back').addEventListener('click', () => seekBy(-15));
 $('p-fwd').addEventListener('click', () => seekBy(15));
 $('p-speed').addEventListener('change', e => {
@@ -785,14 +949,25 @@ $('p-speed').addEventListener('change', e => {
   audio.playbackRate = S.speed;
   save();
 });
-$('player-progress').addEventListener('click', e => {
-  if (!cur || cur.phase !== 'main') return;
-  const rect = e.currentTarget.getBoundingClientRect();
-  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-  const [a, b] = viewWindow();
-  audio.currentTime = a + ratio * (b - a);
+/* Seek slider: while dragging, the time label follows the thumb but the
+   audio is left alone; the seek itself lands on release ('change'). */
+const seekEl = $('p-seek');
+seekEl.addEventListener('input', () => {
+  scrubbing = true;
+  $('p-elapsed').textContent = fmt(parseFloat(seekEl.value) || 0);
+  paintSeek();
+});
+seekEl.addEventListener('change', () => {
+  if (cur) {
+    const [a] = scrubWindow();
+    try { audio.currentTime = a + (parseFloat(seekEl.value) || 0); } catch (e) {}
+  }
+  scrubbing = false;
   updateProgress();
 });
+seekEl.addEventListener('pointerdown', () => { scrubbing = true; });
+seekEl.addEventListener('pointercancel', () => { scrubbing = false; updateProgress(); });
+audio.addEventListener('seeked', () => { if (!scrubbing) updateProgress(); });
 let searchDebounce = null;
 $('search-input').addEventListener('input', e => {
   pendingQuery = e.target.value;
