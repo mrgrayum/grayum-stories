@@ -1,0 +1,774 @@
+/* Grayum Stories — static app. All state is per-device (localStorage). */
+'use strict';
+
+/* ---------------- data ---------------- */
+const STORIES = window.GS_STORIES;
+const TRACKS = window.GS_TRACKS;
+const EPISODES = window.GS_EPISODES;
+const storyById = new Map(STORIES.map(s => [s.id, s]));
+const pad2 = n => String(n).padStart(2, '0');
+const trackSrc = n => 'audio/tracks/track-' + pad2(n) + '.mp3';
+const episodeSrc = n => 'audio/episodes/episode-' + n + '.mp3';
+const introSrc = id => 'audio/intros/intro-' + id + '.mp3';
+const VIDEO_BY_STORY = { 32: 'media/taka-toilet-paper.mp4' };
+
+function fmt(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return m + ':' + pad2(s);
+}
+function esc(t) {
+  return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/* ---------------- persistent per-device state ---------------- */
+const LS_KEY = 'grayum-stories-v1';
+let S = { positions: {}, listened: {}, queue: [], intros: true, speed: 1 };
+try {
+  const raw = localStorage.getItem(LS_KEY);
+  if (raw) { const p = JSON.parse(raw); if (p && typeof p === 'object') S = Object.assign(S, p); }
+} catch (e) { /* fresh state */ }
+function save() { try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) {} }
+
+/* ---------------- item descriptors ----------------
+ * key: 's<id>' story | 'e<n>' episode | 't<n>' track
+ * start/end are positions in the audio file (story = its window). */
+function storyItem(story, startAt) {
+  return {
+    key: 's' + story.id, kind: 'story', id: story.id,
+    title: story.title,
+    sub: 'Story · ' + story.chapter,
+    src: trackSrc(story.track),
+    start: startAt != null ? startAt : story.start,
+    freshStart: story.start,
+    end: story.end,
+    len: story.end - story.start,
+    story
+  };
+}
+function episodeItem(ep) {
+  return {
+    key: 'e' + ep.n, kind: 'episode', id: ep.n,
+    title: ep.title,
+    sub: 'The Kitchen Table · Episode ' + ep.n,
+    src: episodeSrc(ep.n),
+    start: 0, freshStart: 0, end: null, len: ep.dur, ep
+  };
+}
+function trackItem(tr) {
+  return {
+    key: 't' + tr.n, kind: 'track', id: tr.n,
+    title: 'Track ' + tr.n + ' — ' + tr.title,
+    sub: 'Full Recordings',
+    src: trackSrc(tr.n),
+    start: 0, freshStart: 0, end: null, len: tr.dur, track: tr
+  };
+}
+function itemForKey(key) {
+  const kind = key[0], id = parseInt(key.slice(1), 10);
+  if (kind === 's') { const st = storyById.get(id); return st ? storyItem(st) : null; }
+  if (kind === 'e') { const ep = EPISODES.find(e => e.n === id); return ep ? episodeItem(ep) : null; }
+  if (kind === 't') { const tr = TRACKS.find(t => t.n === id); return tr ? trackItem(tr) : null; }
+  return null;
+}
+
+/* ---------------- player ---------------- */
+const audio = new Audio();
+audio.preload = 'auto';
+
+let cur = null;        // { item, phase:'intro'|'main', bounded, atEnd, context:'section'|'queue', section }
+let queueMode = false;
+let pendingSeek = null;
+let pendingPlay = false;
+let lastPosSave = 0;
+
+function sectionOf(item) {
+  return item.kind === 'story' ? 'stories' : item.kind === 'episode' ? 'episodes' : 'recordings';
+}
+
+function playItem(item, opts) {
+  opts = opts || {};
+  savePosition();
+  const resume = opts.resume !== false;
+  const saved = resume ? S.positions[item.key] : null;
+  let startAt = item.start;
+  if (opts.startAt != null) startAt = opts.startAt;
+  else if (saved && saved.t > item.freshStart + 2 && (item.kind !== 'story' || saved.t < item.end - 2)) startAt = saved.t;
+  else if (saved && item.kind !== 'story' && saved.t > 5) startAt = saved.t;
+
+  cur = {
+    item, phase: 'main', bounded: item.kind === 'story',
+    atEnd: false,
+    context: opts.context || 'section',
+    section: sectionOf(item)
+  };
+  if (opts.context !== 'queue') queueMode = false;
+
+  const wantIntro = item.kind === 'story' && S.intros && opts.intro !== false &&
+    !(saved && startAt > item.freshStart + 2) && opts.startAt == null;
+  if (wantIntro) {
+    cur.phase = 'intro';
+    setSrc(introSrc(item.id));
+    audio.play().catch(() => {});
+  } else {
+    startMain(startAt);
+  }
+  showPlayer();
+  updatePlayerUI();
+  renderLists();
+}
+
+function setSrc(src) {
+  audio.src = src;
+  audio.playbackRate = S.speed || 1;
+}
+
+function startMain(startAt) {
+  if (!cur) return;
+  cur.phase = 'main';
+  setSrc(cur.item.src);
+  pendingSeek = startAt;
+  pendingPlay = true; // play only after the seek lands, so a story never starts from the top of its track file
+}
+
+audio.addEventListener('loadedmetadata', () => {
+  if (pendingSeek != null && isFinite(audio.duration)) {
+    try { audio.currentTime = Math.min(pendingSeek, Math.max(0, audio.duration - 0.2)); } catch (e) {}
+    pendingSeek = null;
+  }
+  if (pendingPlay) {
+    pendingPlay = false;
+    audio.play().catch(() => {});
+  }
+  updatePlayerUI();
+  updateMediaSession();
+});
+
+audio.addEventListener('ended', () => {
+  if (!cur) return;
+  if (cur.phase === 'intro') { startMain(cur.item.start); return; }
+  finishCurrent();
+});
+
+audio.addEventListener('error', () => {
+  if (!cur) return;
+  if (cur.phase === 'intro') { startMain(cur.item.start); } // missing intro clip — go straight to the story
+});
+
+audio.addEventListener('play', () => { updatePlayerUI(); updateMediaSession(); });
+audio.addEventListener('pause', () => { savePosition(); updatePlayerUI(); });
+
+audio.addEventListener('timeupdate', () => {
+  if (!cur || cur.phase !== 'main') { updateProgress(); return; }
+  const it = cur.item;
+  if (it.kind === 'story' && cur.bounded && audio.currentTime >= it.end - 0.05) {
+    audio.pause();
+    finishCurrent();
+    return;
+  }
+  const now = Date.now();
+  if (now - lastPosSave > 4000) { lastPosSave = now; savePosition(); }
+  updateProgress();
+  updatePositionState();
+});
+
+function savePosition() {
+  if (!cur || cur.phase !== 'main' || !isFinite(audio.duration) || audio.duration === 0) return;
+  const it = cur.item, t = audio.currentTime;
+  if (it.kind === 'story') {
+    if (t > it.freshStart + 3 && t < it.end - 3) S.positions[it.key] = { t, at: Date.now() };
+    else if (t <= it.freshStart + 3) delete S.positions[it.key];
+  } else {
+    if (t > 5 && t < audio.duration - 10) S.positions[it.key] = { t, at: Date.now() };
+    else if (t <= 5) delete S.positions[it.key];
+  }
+  save();
+}
+
+function markListened(item) {
+  if (!S.listened[item.key]) { S.listened[item.key] = true; }
+  delete S.positions[item.key];
+  save();
+}
+
+function nextInSection(item) {
+  if (item.kind === 'story') {
+    const i = STORIES.findIndex(s => s.id === item.id);
+    return i >= 0 && i < STORIES.length - 1 ? storyItem(STORIES[i + 1]) : null;
+  }
+  if (item.kind === 'episode') {
+    const ep = EPISODES.find(e => e.n === item.id + 1);
+    return ep ? episodeItem(ep) : null;
+  }
+  const tr = TRACKS.find(t => t.n === item.id + 1);
+  return tr ? trackItem(tr) : null;
+}
+function prevInSection(item) {
+  if (item.kind === 'story') {
+    const i = STORIES.findIndex(s => s.id === item.id);
+    return i > 0 ? storyItem(STORIES[i - 1]) : null;
+  }
+  if (item.kind === 'episode') {
+    const ep = EPISODES.find(e => e.n === item.id - 1);
+    return ep ? episodeItem(ep) : null;
+  }
+  const tr = TRACKS.find(t => t.n === item.id - 1);
+  return tr ? trackItem(tr) : null;
+}
+
+/* The current item finished (story reached its window end, or file ended). */
+function finishCurrent() {
+  if (!cur) return;
+  const item = cur.item;
+  markListened(item);
+  if (cur.context === 'queue' && queueMode) {
+    if (S.queue.length && S.queue[0] === item.id) { S.queue.shift(); save(); }
+    renderQueue();
+    const nxtId = S.queue[0];
+    if (nxtId != null) {
+      const st = storyById.get(nxtId);
+      if (st) { playItem(storyItem(st), { context: 'queue' }); queueMode = true; return; }
+    }
+    queueMode = false;
+    restAtEnd(item);
+    return;
+  }
+  const nxt = nextInSection(item);
+  if (nxt) { playItem(nxt, { context: 'section' }); return; }
+  restAtEnd(item);
+}
+
+function restAtEnd(item) {
+  cur.atEnd = true;
+  if (item.kind === 'story' && isFinite(audio.currentTime)) {
+    // sit paused on the last moment of the window
+    try { audio.currentTime = Math.min(audio.currentTime, item.end); } catch (e) {}
+  }
+  updatePlayerUI();
+  renderLists();
+  renderContinue();
+}
+
+function togglePlay() {
+  if (!cur) return;
+  if (audio.paused) {
+    if (cur.phase === 'main' && cur.item.kind === 'story' && cur.atEnd) {
+      if (isFinite(audio.duration) && audio.currentTime >= audio.duration - 0.3) {
+        // at the very end of the track file: start the story over
+        cur.bounded = true; cur.atEnd = false;
+        startMain(cur.item.freshStart);
+        return;
+      }
+      // continue past the story's window end
+      cur.bounded = false; cur.atEnd = false;
+    }
+    audio.play().catch(() => {});
+  } else {
+    audio.pause();
+  }
+  updatePlayerUI();
+}
+
+function playQueue() {
+  const id = S.queue[0];
+  if (id == null) { toast('The queue is empty'); return; }
+  const st = storyById.get(id);
+  if (!st) return;
+  queueMode = true;
+  playItem(storyItem(st), { context: 'queue' });
+  queueMode = true;
+  closeQueue();
+}
+
+/* ---------------- queue ---------------- */
+function toggleQueue(id) {
+  const i = S.queue.indexOf(id);
+  if (i >= 0) { S.queue.splice(i, 1); toast('Removed from queue'); }
+  else { S.queue.push(id); toast('Added to queue'); }
+  if (queueMode && cur && cur.item.kind === 'story' && cur.context === 'queue' && S.queue.indexOf(cur.item.id) === -1) {
+    // current story was dequeued while playing in queue mode; let it finish as a section play
+    cur.context = 'section';
+    queueMode = false;
+  }
+  save();
+  renderQueue();
+  renderLists();
+  updateQueueBadges();
+}
+function moveQueue(i, dir) {
+  const j = i + dir;
+  if (j < 0 || j >= S.queue.length) return;
+  const t = S.queue[i]; S.queue[i] = S.queue[j]; S.queue[j] = t;
+  save(); renderQueue();
+}
+function removeQueue(i) { S.queue.splice(i, 1); save(); renderQueue(); renderLists(); updateQueueBadges(); }
+function clearQueue() { S.queue = []; save(); renderQueue(); renderLists(); updateQueueBadges(); }
+function updateQueueBadges() {
+  const n = S.queue.length;
+  [['queue-badge'], ['queue-badge-2']].forEach(([id]) => {
+    const el = document.getElementById(id);
+    el.hidden = n === 0; el.textContent = n;
+  });
+}
+
+/* ---------------- views / tabs ---------------- */
+let currentTab = 'home';
+let currentView = 'home'; // home|episodes|stories|recordings|search|story
+let detailStoryId = null;
+
+function showView(name) {
+  currentView = name;
+  ['home', 'episodes', 'stories', 'recordings', 'search', 'story'].forEach(v => {
+    document.getElementById('view-' + v).hidden = v !== name;
+  });
+  document.querySelectorAll('.tab').forEach(t => {
+    t.classList.toggle('active', t.dataset.tab === name);
+  });
+  window.scrollTo(0, 0);
+}
+function goTab(name) {
+  currentTab = name;
+  if (location.hash) history.pushState(null, '', location.pathname + location.search);
+  showView(name);
+}
+
+function openStory(id, pushHash = true) {
+  const st = storyById.get(id);
+  if (!st) return;
+  detailStoryId = id;
+  renderDetail(st);
+  showView('story');
+  if (pushHash && location.hash !== '#/story/' + id) {
+    history.pushState(null, '', '#/story/' + id);
+  }
+}
+function closeStory() {
+  if (location.hash) history.pushState(null, '', location.pathname + location.search);
+  showView(currentTab);
+}
+function route() {
+  const m = location.hash.match(/^#\/story\/(\d+)$/);
+  if (m) { openStory(parseInt(m[1], 10), false); }
+  else if (currentView === 'story') { showView(currentTab); }
+}
+window.addEventListener('hashchange', route);
+window.addEventListener('popstate', route);
+
+/* ---------------- rendering ---------------- */
+const $ = id => document.getElementById(id);
+
+function playBtnSVG() {
+  return '<svg viewBox="0 0 24 24" width="20" height="20"><polygon points="7,4 20,12 7,20" fill="currentColor"/></svg>';
+}
+function rowProgressHTML(item) {
+  const p = S.positions[item.key];
+  if (!p) return '';
+  const done = item.kind === 'story' ? (p.t - item.freshStart) / item.len : p.t / item.len;
+  const pct = Math.max(0, Math.min(100, done * 100));
+  return '<div class="row-progress"><div style="width:' + pct + '%"></div></div>';
+}
+function isPlaying(key) { return cur && cur.item.key === key && cur.phase === 'main'; }
+
+function renderEpisodes() {
+  $('episode-list').innerHTML = EPISODES.map(ep => {
+    const it = episodeItem(ep);
+    return '<div class="row' + (isPlaying(it.key) ? ' playing' : '') + '" data-play-ep="' + ep.n + '">' +
+      '<span class="row-num">' + ep.n + '</span>' +
+      '<span class="row-main"><span class="row-title">' + esc(ep.title) + '</span>' +
+      '<span class="row-sub" style="display:block">Episode ' + ep.n + ' · ' + fmt(ep.dur) + '</span>' +
+      rowProgressHTML(it) + '</span>' +
+      (S.listened[it.key] ? '<span class="check" title="Listened">✓</span>' : '') +
+      '<button class="row-play" data-play-ep="' + ep.n + '" aria-label="Play episode ' + ep.n + '">' + playBtnSVG() + '</button></div>';
+  }).join('');
+}
+
+function renderTracks() {
+  $('track-list').innerHTML = TRACKS.map(tr => {
+    const it = trackItem(tr);
+    return '<div class="row' + (isPlaying(it.key) ? ' playing' : '') + '">' +
+      '<span class="row-num">' + tr.n + '</span>' +
+      '<span class="row-main"><span class="row-title">' + esc(tr.title) + '</span>' +
+      '<span class="row-sub" style="display:block">Track ' + tr.n + ' · ' + fmt(tr.dur) + '</span>' +
+      rowProgressHTML(it) + '</span>' +
+      (S.listened[it.key] ? '<span class="check" title="Listened">✓</span>' : '') +
+      '<button class="row-play" data-play-track="' + tr.n + '" aria-label="Play track ' + tr.n + '">' + playBtnSVG() + '</button></div>';
+  }).join('');
+}
+
+function renderStories() {
+  const chapters = [];
+  const byChapter = new Map();
+  STORIES.forEach(st => {
+    if (!byChapter.has(st.chapter)) { byChapter.set(st.chapter, []); chapters.push(st.chapter); }
+    byChapter.get(st.chapter).push(st);
+  });
+  $('story-list').innerHTML = chapters.map(ch => {
+    const rows = byChapter.get(ch).map(st => {
+      const it = storyItem(st);
+      const inQ = S.queue.includes(st.id);
+      return '<div class="row' + (isPlaying(it.key) ? ' playing' : '') + '">' +
+        '<button class="row-play" data-play-story="' + st.id + '" aria-label="Play ' + esc(st.title) + '">' + playBtnSVG() + '</button>' +
+        '<span class="row-main" data-open-story="' + st.id + '" style="cursor:pointer"><span class="row-title">' + esc(st.title) + '</span>' +
+        '<span class="row-sub" style="display:block">' + fmt(st.end - st.start) + ' · Track ' + st.track + '</span>' +
+        rowProgressHTML(it) + '</span>' +
+        (S.listened[it.key] ? '<span class="check" title="Listened">✓</span>' : '') +
+        '<button class="btn-small' + (inQ ? ' in-queue' : '') + '" data-queue-story="' + st.id + '">' + (inQ ? '✓ Queued' : '+ Queue') + '</button>' +
+        '</div>';
+    }).join('');
+    return '<h3 class="chapter-title">' + esc(ch) + '</h3><div class="list">' + rows + '</div>';
+  }).join('');
+}
+
+function renderContinue() {
+  const entries = Object.keys(S.positions)
+    .map(k => ({ key: k, p: S.positions[k], item: itemForKey(k) }))
+    .filter(e => e.item && !S.listened[e.key])
+    .sort((a, b) => b.p.at - a.p.at);
+  $('continue-wrap').hidden = entries.length === 0;
+  $('continue-row').innerHTML = entries.map(e => {
+    const left = e.item.kind === 'story' ? e.item.end - e.p.t : e.item.len - e.p.t;
+    const done = e.item.kind === 'story' ? (e.p.t - e.item.freshStart) / e.item.len : e.p.t / e.item.len;
+    const kindLabel = e.item.kind === 'story' ? 'Story' : e.item.kind === 'episode' ? 'Kitchen Table' : 'Recording';
+    return '<button class="continue-card" data-resume="' + e.key + '">' +
+      '<span class="cc-kind">' + kindLabel + '</span>' +
+      '<span class="cc-title" style="display:block">' + esc(e.item.title) + '</span>' +
+      '<span class="cc-left">' + fmt(left) + ' left</span>' +
+      '<span class="mini-progress" style="display:block"><div style="width:' + Math.max(0, Math.min(100, done * 100)) + '%"></div></span>' +
+      '</button>';
+  }).join('');
+}
+
+function renderFact() {
+  // daily.js works on registry-shaped objects (storyId/title/daily)
+  const fact = window.GSDaily.factForDate(new Date(),
+    STORIES.map(s => ({ storyId: s.id, title: s.title, daily: s.daily })));
+  $('fact-kicker').textContent = fact.kind === 'daily' ? 'Fact of the Day' : fact.label;
+  $('fact-label').textContent = fact.kind === 'daily' ? '' : 'Fact of the Day';
+  $('fact-text').textContent = fact.fact;
+  $('fact-credit').innerHTML = fact.story ? 'From the story <strong>' + esc(fact.story.title) + '</strong>' : '';
+  $('fact-play').onclick = () => {
+    const st = storyById.get(fact.storyId);
+    if (!st) return;
+    playItem(storyItem(st, fact.customSec != null ? fact.customSec : undefined), { context: 'section' });
+  };
+  $('fact-more').onclick = () => { if (fact.storyId != null) openStory(fact.storyId); };
+}
+
+function renderDetail(st) {
+  const it = storyItem(st);
+  const video = VIDEO_BY_STORY[st.id];
+  $('story-detail').innerHTML =
+    '<div class="detail-title">' + esc(st.title) + '</div>' +
+    '<div class="detail-meta"><span class="gold">' + esc(st.chapter) + '</span> · Track ' + st.track +
+    ' · starts at ' + fmt(st.start) + ' · ' + fmt(st.end - st.start) + ' long' +
+    (S.listened[it.key] ? ' · <span class="listened-tag">✓ Listened</span>' : '') + '</div>' +
+    (video ? '<video class="detail-video" controls preload="metadata" src="' + video + '"></video>' : '') +
+    '<p class="detail-summary">' + esc(st.summary) + '</p>' +
+    '<div class="detail-actions">' +
+      '<button class="big-play" id="detail-play" aria-label="Play this story">' + playBtnSVG() + '</button>' +
+      '<button class="btn-gold-outline" id="detail-queue">' + (S.queue.includes(st.id) ? '✓ In queue' : '+ Add to queue') + '</button>' +
+      '<button class="btn-small" id="detail-copy">Copy link</button>' +
+    '</div>' +
+    (S.positions[it.key] ? '<p class="view-note">You left off ' + fmt(it.end - S.positions[it.key].t) + ' from the end — playing picks up where you stopped.</p>' : '');
+  $('detail-play').onclick = () => playItem(storyItem(st), { context: 'section' });
+  $('detail-queue').onclick = () => { toggleQueue(st.id); renderDetail(st); };
+  $('detail-copy').onclick = async () => {
+    const url = location.origin + location.pathname + '#/story/' + st.id;
+    try { await navigator.clipboard.writeText(url); toast('Link copied'); }
+    catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = url; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); toast('Link copied'); } catch (e2) { toast(url); }
+      ta.remove();
+    }
+  };
+}
+
+function renderQueue() {
+  const el = $('queue-list');
+  if (!S.queue.length) {
+    el.innerHTML = '<div class="queue-empty">Nothing lined up yet. Add stories with the + Queue button and they’ll play back to back.</div>';
+  } else {
+    el.innerHTML = S.queue.map((id, i) => {
+      const st = storyById.get(id);
+      if (!st) return '';
+      return '<div class="queue-item"><span class="qi-pos">' + (i + 1) + '</span>' +
+        '<span class="qi-title">' + esc(st.title) + '</span>' +
+        '<button class="qi-btn" data-q-up="' + i + '"' + (i === 0 ? ' disabled' : '') + ' aria-label="Move up">↑</button>' +
+        '<button class="qi-btn" data-q-down="' + i + '"' + (i === S.queue.length - 1 ? ' disabled' : '') + ' aria-label="Move down">↓</button>' +
+        '<button class="qi-btn" data-q-remove="' + i + '" aria-label="Remove">×</button></div>';
+    }).join('');
+  }
+  updateQueueBadges();
+}
+
+function renderLists() {
+  renderEpisodes();
+  renderTracks();
+  renderStories();
+  if (detailStoryId != null && currentView === 'story') {
+    // keep checkmarks fresh without clobbering an in-progress video
+    const v = document.querySelector('#story-detail video');
+    if (!v || v.paused) renderDetail(storyById.get(detailStoryId));
+  }
+}
+
+/* ---------------- player UI ---------------- */
+function showPlayer() { $('player').hidden = false; }
+
+function viewWindow() {
+  if (!cur) return [0, 0];
+  const it = cur.item;
+  if (it.kind === 'story') {
+    if (cur.bounded) return [it.start, it.end];
+    return [it.freshStart, isFinite(audio.duration) ? audio.duration : it.end];
+  }
+  return [0, isFinite(audio.duration) ? audio.duration : it.len];
+}
+
+function updateProgress() {
+  if (!cur) return;
+  const [a, b] = viewWindow();
+  const t = audio.currentTime || 0;
+  const pct = b > a ? Math.max(0, Math.min(100, ((t - a) / (b - a)) * 100)) : 0;
+  $('player-progress-fill').style.width = pct + '%';
+  $('p-time').textContent = fmt(Math.max(0, t - a)) + ' / ' + fmt(b - a);
+}
+
+function updatePlayerUI() {
+  if (!cur) return;
+  const it = cur.item;
+  $('p-title').textContent = cur.phase === 'intro' ? it.title + ' — intro' : it.title;
+  $('p-sub').textContent = it.sub;
+  $('p-play-icon').hidden = !audio.paused;
+  $('p-pause-icon').hidden = audio.paused;
+  updateProgress();
+}
+
+function updateMediaSession() {
+  if (!('mediaSession' in navigator) || !cur) return;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: cur.item.title,
+      artist: 'Walt & Henry Grayum',
+      album: cur.item.sub
+    });
+  } catch (e) {}
+}
+function updatePositionState() {
+  if (!('mediaSession' in navigator) || !('setPositionState' in navigator.mediaSession)) return;
+  if (!isFinite(audio.duration) || audio.duration === 0) return;
+  try {
+    navigator.mediaSession.setPositionState({
+      duration: audio.duration,
+      playbackRate: audio.playbackRate,
+      position: Math.min(audio.currentTime, audio.duration)
+    });
+  } catch (e) {}
+}
+if ('mediaSession' in navigator) {
+  const ms = navigator.mediaSession;
+  ms.setActionHandler('play', () => { audio.play().catch(() => {}); });
+  ms.setActionHandler('pause', () => audio.pause());
+  ms.setActionHandler('seekbackward', () => seekBy(-15));
+  ms.setActionHandler('seekforward', () => seekBy(15));
+  ms.setActionHandler('previoustrack', () => prevAction());
+  ms.setActionHandler('nexttrack', () => nextAction());
+}
+
+function seekBy(delta) {
+  if (!cur || cur.phase !== 'main') return;
+  const it = cur.item;
+  const lo = it.kind === 'story' ? it.freshStart : 0;
+  const hi = isFinite(audio.duration) ? audio.duration : it.end || it.len;
+  audio.currentTime = Math.max(lo, Math.min(hi - 0.2, audio.currentTime + delta));
+  updateProgress();
+}
+function nextAction() {
+  if (!cur) return;
+  if (cur.context === 'queue' && queueMode) { finishCurrent(); return; }
+  const nxt = nextInSection(cur.item);
+  if (nxt) playItem(nxt, { context: 'section' });
+}
+function prevAction() {
+  if (!cur) return;
+  const it = cur.item;
+  const startRef = it.kind === 'story' ? it.freshStart : 0;
+  if (cur.phase === 'main' && audio.currentTime - startRef > 3) {
+    audio.currentTime = it.kind === 'story' ? (cur.bounded ? it.start : it.freshStart) : 0;
+    return;
+  }
+  const prv = prevInSection(it);
+  if (prv) playItem(prv, { context: 'section' });
+}
+
+/* ---------------- search ---------------- */
+let searchIndex = null, searchIndexLoading = false, pendingQuery = '';
+async function ensureSearchIndex() {
+  if (searchIndex || searchIndexLoading) return;
+  searchIndexLoading = true;
+  $('search-status').textContent = 'Loading the recordings’ words…';
+  try {
+    searchIndex = await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('GET', 'data/search-index.json', true);
+      xhr.onload = () => {
+        if (xhr.status === 200 || xhr.status === 0) {
+          try { resolve(JSON.parse(xhr.responseText)); } catch (e) { reject(e); }
+        } else reject(new Error('HTTP ' + xhr.status));
+      };
+      xhr.onerror = () => reject(new Error('network error'));
+      xhr.send();
+    });
+    $('search-status').textContent = '';
+    if (pendingQuery) runSearch(pendingQuery);
+  } catch (e) {
+    $('search-status').textContent = 'Transcript search could not load. Title and summary search still works.';
+    searchIndex = {};
+    if (pendingQuery) runSearch(pendingQuery);
+  }
+}
+function highlight(text, q) {
+  const safe = esc(text);
+  const qSafe = esc(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return safe.replace(new RegExp('(' + qSafe + ')', 'gi'), '<mark>$1</mark>');
+}
+function runSearch(raw) {
+  const q = raw.trim();
+  const box = $('search-results');
+  if (q.length < 2) {
+    box.innerHTML = q ? '<p class="view-note">Keep typing — two letters or more.</p>' : '';
+    return;
+  }
+  const ql = q.toLowerCase();
+  const words = ql.split(/\s+/).filter(Boolean);
+  const contains = (text) => {
+    const t = text.toLowerCase();
+    return t.includes(ql) || words.every(w => t.includes(w));
+  };
+  const storyHits = STORIES.filter(st => contains(st.title) || contains(st.summary) || (st.daily && contains(st.daily))).slice(0, 25);
+  let html = '';
+  if (storyHits.length) {
+    html += '<div class="search-group">Stories</div><div class="list">' + storyHits.map(st => {
+      const it = storyItem(st);
+      return '<div class="row"><button class="row-play" data-play-story="' + st.id + '">' + playBtnSVG() + '</button>' +
+        '<span class="row-main" data-open-story="' + st.id + '" style="cursor:pointer"><span class="row-title">' + highlight(st.title, q) + '</span>' +
+        '<span class="row-sub" style="display:block">' + esc(st.chapter) + ' · ' + fmt(st.end - st.start) + '</span></span>' +
+        (S.listened[it.key] ? '<span class="check">✓</span>' : '') + '</div>';
+    }).join('') + '</div>';
+  }
+  if (searchIndex) {
+    const sentHits = [];
+    for (const st of STORIES) {
+      const entry = searchIndex[String(st.id)];
+      if (!entry || !entry.sentences) continue;
+      let per = 0;
+      for (const sent of entry.sentences) {
+        if (per >= 3 || sentHits.length >= 40) break;
+        if (contains(sent)) { sentHits.push({ st, sent }); per++; }
+      }
+      if (sentHits.length >= 40) break;
+    }
+    if (sentHits.length) {
+      html += '<div class="search-group">In their own words</div>' + sentHits.map(h =>
+        '<button class="sentence-result" data-open-story="' + h.st.id + '"><span class="sr-story" style="display:block">' + esc(h.st.title) + '</span>' +
+        '<span class="sr-text">“…' + highlight(h.sent, q) + '”</span></button>'
+      ).join('');
+    }
+  } else {
+    html += '<p class="view-note">Searching what they actually said…</p>';
+  }
+  box.innerHTML = html || '<p class="view-note">Nothing found for “' + esc(q) + '”. Try a name, a place, or a word they might have said.</p>';
+}
+
+/* ---------------- toast ---------------- */
+let toastTimer = null;
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 2200);
+}
+
+/* ---------------- queue panel ---------------- */
+function openQueue() { $('queue-panel').hidden = false; $('queue-scrim').hidden = false; renderQueue(); }
+function closeQueue() { $('queue-panel').hidden = true; $('queue-scrim').hidden = true; }
+
+/* ---------------- global click delegation ---------------- */
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-play-story],[data-play-ep],[data-play-track],[data-open-story],[data-queue-story],[data-resume],[data-goto],[data-q-up],[data-q-down],[data-q-remove],[data-close-search]');
+  if (!t) return;
+  if (t.dataset.playStory) { const st = storyById.get(+t.dataset.playStory); if (st) playItem(storyItem(st), { context: 'section' }); }
+  else if (t.dataset.playEp) { const ep = EPISODES.find(x => x.n === +t.dataset.playEp); if (ep) playItem(episodeItem(ep), { context: 'section' }); }
+  else if (t.dataset.playTrack) { const tr = TRACKS.find(x => x.n === +t.dataset.playTrack); if (tr) playItem(trackItem(tr), { context: 'section' }); }
+  else if (t.dataset.openStory) { openStory(+t.dataset.openStory); }
+  else if (t.dataset.queueStory) { toggleQueue(+t.dataset.queueStory); }
+  else if (t.dataset.resume) { const it = itemForKey(t.dataset.resume); if (it) playItem(it, { context: 'section' }); }
+  else if (t.dataset.goto) { goTab(t.dataset.goto); }
+  else if (t.dataset.qUp !== undefined && t.dataset.qUp !== '') { moveQueue(+t.dataset.qUp, -1); }
+  else if (t.dataset.qDown !== undefined && t.dataset.qDown !== '') { moveQueue(+t.dataset.qDown, 1); }
+  else if (t.dataset.qRemove !== undefined && t.dataset.qRemove !== '') { removeQueue(+t.dataset.qRemove); }
+  else if (t.hasAttribute('data-close-search')) { goTab(currentTab); }
+});
+
+/* ---------------- wiring ---------------- */
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', () => goTab(tab.dataset.tab));
+});
+$('btn-queue').addEventListener('click', openQueue);
+$('p-queue').addEventListener('click', openQueue);
+$('queue-close').addEventListener('click', closeQueue);
+$('queue-scrim').addEventListener('click', closeQueue);
+$('queue-play').addEventListener('click', playQueue);
+$('queue-clear').addEventListener('click', clearQueue);
+$('story-back').addEventListener('click', closeStory);
+$('btn-search').addEventListener('click', () => { showView('search'); ensureSearchIndex(); setTimeout(() => $('search-input').focus(), 50); });
+$('btn-surprise').addEventListener('click', () => {
+  const st = STORIES[Math.floor(Math.random() * STORIES.length)];
+  openStory(st.id);
+  playItem(storyItem(st), { context: 'section' });
+});
+$('p-play').addEventListener('click', togglePlay);
+$('p-next').addEventListener('click', nextAction);
+$('p-back').addEventListener('click', () => seekBy(-15));
+$('p-fwd').addEventListener('click', () => seekBy(15));
+$('p-speed').addEventListener('change', e => {
+  S.speed = parseFloat(e.target.value) || 1;
+  audio.playbackRate = S.speed;
+  save();
+});
+$('player-progress').addEventListener('click', e => {
+  if (!cur || cur.phase !== 'main') return;
+  const rect = e.currentTarget.getBoundingClientRect();
+  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  const [a, b] = viewWindow();
+  audio.currentTime = a + ratio * (b - a);
+  updateProgress();
+});
+let searchDebounce = null;
+$('search-input').addEventListener('input', e => {
+  pendingQuery = e.target.value;
+  clearTimeout(searchDebounce);
+  searchDebounce = setTimeout(() => { ensureSearchIndex(); runSearch(pendingQuery); }, 180);
+});
+document.querySelectorAll('[data-intros-toggle]').forEach(el => {
+  el.checked = S.intros;
+  el.addEventListener('change', () => {
+    S.intros = el.checked;
+    document.querySelectorAll('[data-intros-toggle]').forEach(x => { x.checked = S.intros; });
+    save();
+    toast(S.intros ? 'Story intros on' : 'Story intros off');
+  });
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden) savePosition(); });
+window.addEventListener('beforeunload', savePosition);
+
+/* ---------------- init ---------------- */
+window.GS_APP = { audio, getCur: () => cur, state: S, playItem, storyItem, episodeItem, trackItem };
+$('p-speed').value = String(S.speed || 1);
+renderFact();
+renderLists();
+renderContinue();
+renderQueue();
+route();

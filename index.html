@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Grayum Stories — Walt &amp; Henry, Talk About Growing Up</title>
+<meta name="description" content="In August 2020, brothers Walt and Henry Grayum sat down at a kitchen table in Ames, Iowa and recorded everything they could remember. These are their stories.">
+<link rel="stylesheet" href="styles.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23e8b34b'/%3E%3Cpolygon points='40,32 72,50 40,68' fill='%23121212'/%3E%3C/svg%3E">
+</head>
+<body>
+
+<header class="app-header">
+  <div class="brand">
+    <div class="brand-title">Grayum Stories</div>
+    <div class="brand-sub">Walt &amp; Henry · Talk About Growing Up</div>
+  </div>
+  <div class="header-actions">
+    <button id="btn-search" class="icon-btn" aria-label="Search" title="Search">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/></svg>
+    </button>
+    <button id="btn-surprise" class="icon-btn" aria-label="Surprise me" title="Surprise me — a random story">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.2" cy="8.2" r="1.4" fill="currentColor" stroke="none"/><circle cx="15.8" cy="15.8" r="1.4" fill="currentColor" stroke="none"/><circle cx="15.8" cy="8.2" r="1.4" fill="currentColor" stroke="none"/><circle cx="8.2" cy="15.8" r="1.4" fill="currentColor" stroke="none"/></svg>
+    </button>
+    <button id="btn-queue" class="icon-btn" aria-label="Up next" title="Up next">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><polygon points="3,5 7,7 3,9" fill="currentColor" stroke="none"/><polygon points="3,11 7,13 3,15" fill="currentColor" stroke="none"/><polygon points="3,17 7,19 3,21" fill="currentColor" stroke="none"/></svg>
+      <span id="queue-badge" class="badge" hidden>0</span>
+    </button>
+  </div>
+</header>
+
+<nav class="tabbar" role="tablist">
+  <button class="tab active" data-tab="home" role="tab">Home</button>
+  <button class="tab" data-tab="episodes" role="tab">Kitchen Table</button>
+  <button class="tab" data-tab="stories" role="tab">Stories</button>
+  <button class="tab" data-tab="recordings" role="tab">Recordings</button>
+</nav>
+
+<main id="main">
+
+  <!-- HOME -->
+  <section id="view-home" class="view">
+    <div class="fact-hero">
+      <div class="fact-kicker" id="fact-kicker">Fact of the Day</div>
+      <div class="fact-label" id="fact-label"></div>
+      <p class="fact-text" id="fact-text"></p>
+      <div class="fact-credit" id="fact-credit"></div>
+      <div class="fact-actions">
+        <button id="fact-play" class="big-play" aria-label="Play this story">
+          <svg viewBox="0 0 24 24" width="26" height="26"><polygon points="7,4 20,12 7,20" fill="currentColor"/></svg>
+        </button>
+        <button id="fact-more" class="btn-gold-outline">Learn more</button>
+      </div>
+    </div>
+
+    <div id="continue-wrap" hidden>
+      <h2 class="section-title">Continue Listening</h2>
+      <div id="continue-row" class="continue-row"></div>
+    </div>
+
+    <h2 class="section-title">Browse</h2>
+    <div class="entry-grid">
+      <button class="entry-card" data-goto="episodes">
+        <div class="entry-name">The Kitchen Table</div>
+        <div class="entry-desc">The five hosted episodes, built from the recordings</div>
+        <div class="entry-count">5 episodes</div>
+      </button>
+      <button class="entry-card" data-goto="stories">
+        <div class="entry-name">Stories</div>
+        <div class="entry-desc">Every story the brothers told, one at a time</div>
+        <div class="entry-count">135 stories</div>
+      </button>
+      <button class="entry-card" data-goto="recordings">
+        <div class="entry-name">Full Recordings</div>
+        <div class="entry-desc">The original twelve tracks, uncut</div>
+        <div class="entry-count">12 tracks · about 9½ hours</div>
+      </button>
+    </div>
+
+    <p class="home-note">In August 2020, six weeks after their father died, Walt and Henry Grayum sat down at Henry’s kitchen table in Ames, Iowa, and recorded everything they could remember — growing up, their parents, and the life they shared. This is that recording, story by story.</p>
+  </section>
+
+  <!-- KITCHEN TABLE -->
+  <section id="view-episodes" class="view" hidden>
+    <h2 class="section-title">The Kitchen Table</h2>
+    <p class="view-note">Five hosted episodes drawn from the recordings, with a host to guide you through. Play one and the next follows.</p>
+    <div id="episode-list" class="list"></div>
+  </section>
+
+  <!-- STORIES -->
+  <section id="view-stories" class="view" hidden>
+    <div class="stories-head">
+      <h2 class="section-title">Stories</h2>
+      <label class="switch-row">
+        <span>Story intros</span>
+        <span class="switch"><input type="checkbox" data-intros-toggle checked><span class="track-ui"></span></span>
+      </label>
+    </div>
+    <p class="view-note">Each story plays just its own part of the recording. Tap + Queue to line stories up back to back.</p>
+    <div id="story-list"></div>
+  </section>
+
+  <!-- RECORDINGS -->
+  <section id="view-recordings" class="view" hidden>
+    <h2 class="section-title">Full Recordings</h2>
+    <p class="view-note">The twelve original tracks, uncut and in order — “Talk About Growing Up,” August 2020.</p>
+    <div id="track-list" class="list"></div>
+  </section>
+
+  <!-- SEARCH -->
+  <section id="view-search" class="view" hidden>
+    <div class="search-head">
+      <button class="back-btn" data-close-search>← Back</button>
+      <h2 class="section-title">Search</h2>
+    </div>
+    <input id="search-input" type="search" placeholder="Search titles, summaries, and what they actually said…" autocomplete="off">
+    <div id="search-status" class="view-note"></div>
+    <div id="search-results"></div>
+  </section>
+
+  <!-- STORY DETAIL -->
+  <section id="view-story" class="view" hidden>
+    <button class="back-btn" id="story-back">← All stories</button>
+    <div id="story-detail"></div>
+  </section>
+
+</main>
+
+<!-- UP NEXT PANEL -->
+<div id="queue-scrim" class="scrim" hidden></div>
+<aside id="queue-panel" class="queue-panel" hidden aria-label="Up next">
+  <div class="queue-head">
+    <h2>Up Next</h2>
+    <button id="queue-close" class="icon-btn" aria-label="Close">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="5" x2="19" y2="19"/><line x1="19" y1="5" x2="5" y2="19"/></svg>
+    </button>
+  </div>
+  <div id="queue-list" class="queue-list"></div>
+  <div class="queue-foot">
+    <label class="switch-row">
+      <span>Story intros</span>
+      <span class="switch"><input type="checkbox" data-intros-toggle checked><span class="track-ui"></span></span>
+    </label>
+    <div class="queue-actions">
+      <button id="queue-play" class="btn-gold">Play queue</button>
+      <button id="queue-clear" class="btn-quiet">Clear</button>
+    </div>
+  </div>
+</aside>
+
+<!-- MINI PLAYER -->
+<div id="player" class="player" hidden>
+  <div class="player-progress" id="player-progress" role="slider" aria-label="Seek">
+    <div class="player-progress-fill" id="player-progress-fill"></div>
+  </div>
+  <div class="player-main">
+    <button id="p-play" class="big-play small" aria-label="Play or pause">
+      <svg id="p-play-icon" viewBox="0 0 24 24" width="22" height="22"><polygon points="7,4 20,12 7,20" fill="currentColor"/></svg>
+      <svg id="p-pause-icon" viewBox="0 0 24 24" width="22" height="22" hidden><rect x="5" y="4" width="5" height="16" fill="currentColor"/><rect x="14" y="4" width="5" height="16" fill="currentColor"/></svg>
+    </button>
+    <div class="player-meta">
+      <div class="player-title" id="p-title">—</div>
+      <div class="player-sub"><span id="p-sub">—</span> · <span id="p-time">0:00 / 0:00</span></div>
+    </div>
+    <div class="player-controls">
+      <button id="p-back" class="icon-btn" aria-label="Back 15 seconds" title="Back 15 seconds">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4L7 8l4 4"/><path d="M7 8h6a5 5 0 0 1 0 10h-3"/></svg>
+      </button>
+      <button id="p-fwd" class="icon-btn" aria-label="Forward 15 seconds" title="Forward 15 seconds">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4l4 4-4 4"/><path d="M17 8h-6a5 5 0 0 0 0 10h3"/></svg>
+      </button>
+      <button id="p-next" class="icon-btn" aria-label="Next" title="Next">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><polygon points="5,4 15,12 5,20"/><rect x="16" y="4" width="3" height="16"/></svg>
+      </button>
+      <select id="p-speed" class="speed-select" aria-label="Playback speed" title="Playback speed">
+        <option value="0.75">0.75×</option>
+        <option value="1" selected>1×</option>
+        <option value="1.25">1.25×</option>
+        <option value="1.5">1.5×</option>
+        <option value="1.75">1.75×</option>
+        <option value="2">2×</option>
+      </select>
+      <button id="p-queue" class="icon-btn" aria-label="Up next" title="Up next">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><polygon points="3,5 7,7 3,9" fill="currentColor" stroke="none"/><polygon points="3,11 7,13 3,15" fill="currentColor" stroke="none"/><polygon points="3,17 7,19 3,21" fill="currentColor" stroke="none"/></svg>
+        <span id="queue-badge-2" class="badge" hidden>0</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="js/data.js"></script>
+<script src="js/daily.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
