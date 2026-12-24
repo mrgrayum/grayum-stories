@@ -23,7 +23,7 @@ function esc(t) {
 
 /* ---------------- persistent per-device state ---------------- */
 const LS_KEY = 'grayum-stories-v1';
-let S = { positions: {}, listened: {}, queue: [], intros: true, speed: 1 };
+let S = { positions: {}, listened: {}, queue: [], intros: true, speed: 1, storyMode: 'order' };
 try {
   const raw = localStorage.getItem(LS_KEY);
   if (raw) { const p = JSON.parse(raw); if (p && typeof p === 'object') S = Object.assign(S, p); }
@@ -120,6 +120,7 @@ function playItem(item, opts) {
 
 function setSrc(src) {
   audio.src = src;
+  audio.load(); // explicit load so re-setting the same file (e.g. Repeat mode) always restarts cleanly
   audio.playbackRate = S.speed || 1;
 }
 
@@ -221,6 +222,11 @@ function finishCurrent() {
   if (!cur) return;
   const item = cur.item;
   markListened(item);
+  if (cur.context === 'single') {
+    // Single play (e.g. the Fact of the Day hero): stop here, never advance.
+    restAtEnd(item);
+    return;
+  }
   if (cur.context === 'queue' && queueMode) {
     if (S.queue.length && S.queue[0] === item.id) { S.queue.shift(); save(); }
     renderQueue();
@@ -232,6 +238,28 @@ function finishCurrent() {
     queueMode = false;
     restAtEnd(item);
     return;
+  }
+  if (item.kind === 'story') {
+    // Stories playback mode governs section plays of stories only —
+    // never queue playback, episodes, or recordings.
+    const mode = S.storyMode || 'order';
+    if (mode === 'single') { restAtEnd(item); return; }
+    if (mode === 'repeat') {
+      const st = storyById.get(item.id);
+      if (st) { playItem(storyItem(st), { context: 'section', startAt: st.start, resume: false }); return; }
+    } else if (mode === 'shuffle') {
+      const pool = STORIES.filter(s => s.id !== item.id);
+      if (pool.length) {
+        playItem(storyItem(pool[Math.floor(Math.random() * pool.length)]), { context: 'section' });
+        return;
+      }
+      restAtEnd(item);
+      return;
+    } else if (mode === 'loop') {
+      playItem(nextInSection(item) || storyItem(STORIES[0]), { context: 'section' });
+      return;
+    }
+    // 'order': fall through to the plain sequential advance below.
   }
   const nxt = nextInSection(item);
   if (nxt) { playItem(nxt, { context: 'section' }); return; }
@@ -253,6 +281,12 @@ function togglePlay() {
   if (!cur) return;
   if (audio.paused) {
     if (cur.phase === 'main' && cur.item.kind === 'story' && cur.atEnd) {
+      if (cur.context === 'single') {
+        // Single play rests at the end; pressing play again restarts this story's window.
+        cur.bounded = true; cur.atEnd = false;
+        startMain(cur.item.start);
+        return;
+      }
       if (isFinite(audio.duration) && audio.currentTime >= audio.duration - 0.3) {
         // at the very end of the track file: start the story over
         cur.bounded = true; cur.atEnd = false;
@@ -327,6 +361,7 @@ function showView(name) {
   window.scrollTo(0, 0);
 }
 function goTab(name) {
+  closeQueue(); // switching tabs always dismisses the Up next panel
   currentTab = name;
   if (location.hash) history.pushState(null, '', location.pathname + location.search);
   showView(name);
@@ -449,7 +484,9 @@ function renderFact() {
   $('fact-play').onclick = () => {
     const st = storyById.get(fact.storyId);
     if (!st) return;
-    playItem(storyItem(st, fact.customSec != null ? fact.customSec : undefined), { context: 'section' });
+    // Fact of the Day hero play is single play: it stops when the story's
+    // window ends instead of advancing to the next story.
+    playItem(storyItem(st, fact.customSec != null ? fact.customSec : undefined), { context: 'single' });
   };
   $('fact-more').onclick = () => { if (fact.storyId != null) openStory(fact.storyId); };
 }
@@ -586,6 +623,7 @@ function seekBy(delta) {
 }
 function nextAction() {
   if (!cur) return;
+  if (cur.context === 'single') return; // single play never advances to another item
   if (cur.context === 'queue' && queueMode) { finishCurrent(); return; }
   const nxt = nextInSection(cur.item);
   if (nxt) playItem(nxt, { context: 'section' });
@@ -598,6 +636,7 @@ function prevAction() {
     audio.currentTime = it.kind === 'story' ? (cur.bounded ? it.start : it.freshStart) : 0;
     return;
   }
+  if (cur.context === 'single') return; // single play never jumps to another story
   const prv = prevInSection(it);
   if (prv) playItem(prv, { context: 'section' });
 }
@@ -695,6 +734,14 @@ function toast(msg) {
 function openQueue() { $('queue-panel').hidden = false; $('queue-scrim').hidden = false; renderQueue(); }
 function closeQueue() { $('queue-panel').hidden = true; $('queue-scrim').hidden = true; }
 
+/* ---------------- stories playback mode ---------------- */
+function renderModeControl() {
+  const mode = S.storyMode || 'order';
+  document.querySelectorAll('.mode-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.mode === mode);
+  });
+}
+
 /* ---------------- global click delegation ---------------- */
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-play-story],[data-play-ep],[data-play-track],[data-open-story],[data-queue-story],[data-resume],[data-goto],[data-q-up],[data-q-down],[data-q-remove],[data-close-search]');
@@ -752,6 +799,13 @@ $('search-input').addEventListener('input', e => {
   clearTimeout(searchDebounce);
   searchDebounce = setTimeout(() => { ensureSearchIndex(); runSearch(pendingQuery); }, 180);
 });
+document.querySelectorAll('.mode-btn').forEach(b => {
+  b.addEventListener('click', () => {
+    S.storyMode = b.dataset.mode;
+    save();
+    renderModeControl();
+  });
+});
 document.querySelectorAll('[data-intros-toggle]').forEach(el => {
   el.checked = S.intros;
   el.addEventListener('change', () => {
@@ -767,6 +821,7 @@ window.addEventListener('beforeunload', savePosition);
 /* ---------------- init ---------------- */
 window.GS_APP = { audio, getCur: () => cur, state: S, playItem, storyItem, episodeItem, trackItem };
 $('p-speed').value = String(S.speed || 1);
+renderModeControl();
 renderFact();
 renderLists();
 renderContinue();

@@ -12,6 +12,10 @@
   --player-h: 86px;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
+/* The hidden attribute must always win: component rules like
+   .queue-panel { display: flex } otherwise override the UA stylesheet's
+   [hidden] rule and the element can never be hidden. */
+[hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
 body {
   background: var(--bg);
@@ -157,6 +161,13 @@ main { max-width: 860px; margin: 0 auto; padding: 4px 16px 24px; }
 }
 .switch input:checked + .track-ui { background: var(--gold); border-color: var(--gold); }
 .switch input:checked + .track-ui::before { transform: translateX(20px); background: var(--gold-dark); }
+
+/* Stories playback mode */
+.mode-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 2px 0 8px; }
+.mode-label { color: var(--muted); font-size: .78rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+.mode-seg { display: flex; flex-wrap: wrap; gap: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 4px; }
+.mode-btn { padding: 6px 12px; border-radius: 999px; color: var(--muted); font-weight: 700; font-size: .85rem; white-space: nowrap; }
+.mode-btn.active { background: var(--gold); color: var(--gold-dark); }
 
 /* Search */
 .search-head { display: flex; align-items: center; gap: 10px; }
