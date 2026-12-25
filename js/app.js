@@ -626,8 +626,11 @@ function updateProgress() {
 function updatePlayIcon() {
   if (!cur) return;
   const playing = !audio.paused && !audio.ended;
-  $('p-play-icon').hidden = playing;
-  $('p-pause-icon').hidden = !playing;
+  // SVG elements: the .hidden IDL property does not reflect to the hidden
+  // attribute in some browsers (it becomes a no-op expando), so toggle the
+  // attribute itself or the icons never actually swap.
+  $('p-play-icon').toggleAttribute('hidden', playing);
+  $('p-pause-icon').toggleAttribute('hidden', !playing);
 }
 
 function updateNavButtons() {
