@@ -506,7 +506,7 @@ function renderFact() {
   $('fact-credit').innerHTML = fact.story ? 'From the story <strong>' + esc(fact.story.title) + '</strong>' : '';
   const fvideo = VIDEO_BY_STORY[fact.storyId];
   $('fact-video-wrap').hidden = !fvideo;
-  if (fvideo) { const fv = $('fact-video'); if (fv.getAttribute('src') !== fvideo) fv.src = fvideo; }
+  if (fvideo) { const fv = $('fact-video'); if (fv.getAttribute('src') !== fvideo) { fv.src = fvideo; fv.poster = fvideo.replace(/\.mp4$/, '.jpg'); } }
   $('fact-play').onclick = () => {
     const st = storyById.get(fact.storyId);
     if (!st) return;
@@ -525,7 +525,7 @@ function renderDetail(st) {
     '<div class="detail-meta"><span class="gold">' + esc(st.chapter) + '</span> · Track ' + st.track +
     ' · starts at ' + fmt(st.start) + ' · ' + fmt(st.end - st.start) + ' long' +
     (S.listened[it.key] ? ' · <span class="listened-tag">✓ Listened</span>' : '') + '</div>' +
-    (video ? '<video class="detail-video" controls preload="metadata" src="' + video + '"></video>' : '') +
+    (video ? '<video class="detail-video" controls preload="metadata" poster="' + video.replace(/\.mp4$/, '.jpg') + '" src="' + video + '"></video>' : '') +
     '<p class="detail-summary">' + esc(st.summary) + '</p>' +
     '<div class="detail-actions">' +
       '<button class="big-play" id="detail-play" aria-label="Play this story">' + playBtnSVG() + '</button>' +
@@ -824,7 +824,7 @@ async function ensureSearchIndex() {
   try {
     searchIndex = await new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open('GET', 'data/search-index.json?v=11', true);
+      xhr.open('GET', 'data/search-index.json?v=12', true);
       xhr.onload = () => {
         if (xhr.status === 200 || xhr.status === 0) {
           try { resolve(JSON.parse(xhr.responseText)); } catch (e) { reject(e); }
