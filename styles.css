@@ -198,6 +198,7 @@ mark { background: var(--gold); color: var(--gold-dark); border-radius: 3px; pad
 .detail-summary { line-height: 1.65; color: #ddd; margin-bottom: 20px; }
 .detail-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .detail-video { width: 100%; border-radius: var(--radius); margin: 14px 0 20px; background: #000; }
+.fact-video { width: 100%; border-radius: var(--radius); margin: 14px 0 4px; background: #000; }
 .listened-tag { color: var(--gold); font-weight: 800; font-size: .85rem; }
 
 /* Queue panel */

@@ -375,6 +375,7 @@ let detailStoryId = null;
 
 function showView(name) {
   currentView = name;
+  document.querySelectorAll('video').forEach(v => { try { v.pause(); } catch (e) {} });
   ['home', 'episodes', 'stories', 'recordings', 'search', 'story'].forEach(v => {
     document.getElementById('view-' + v).hidden = v !== name;
   });
@@ -503,6 +504,9 @@ function renderFact() {
   $('fact-label').textContent = fact.kind === 'daily' ? '' : 'Fact of the Day';
   $('fact-text').textContent = fact.fact;
   $('fact-credit').innerHTML = fact.story ? 'From the story <strong>' + esc(fact.story.title) + '</strong>' : '';
+  const fvideo = VIDEO_BY_STORY[fact.storyId];
+  $('fact-video-wrap').hidden = !fvideo;
+  if (fvideo) { const fv = $('fact-video'); if (fv.getAttribute('src') !== fvideo) fv.src = fvideo; }
   $('fact-play').onclick = () => {
     const st = storyById.get(fact.storyId);
     if (!st) return;
@@ -820,7 +824,7 @@ async function ensureSearchIndex() {
   try {
     searchIndex = await new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open('GET', 'data/search-index.json?v=10', true);
+      xhr.open('GET', 'data/search-index.json?v=11', true);
       xhr.onload = () => {
         if (xhr.status === 200 || xhr.status === 0) {
           try { resolve(JSON.parse(xhr.responseText)); } catch (e) { reject(e); }
