@@ -10,7 +10,7 @@ const pad2 = n => String(n).padStart(2, '0');
 const trackSrc = n => 'audio/tracks/track-' + pad2(n) + '.mp3';
 const episodeSrc = n => 'audio/episodes/episode-' + n + '.mp3';
 const introSrc = id => 'audio/intros/intro-' + id + '.mp3';
-const VIDEO_BY_STORY = { 32: 'media/taka-toilet-paper.mp4', 93: 'media/christmas-tree-in-the-suitcase.mp4', 105: 'media/grandma-aileen-and-the-kitchen-spider.mp4' };
+const VIDEO_BY_STORY = { 32: 'media/taka-toilet-paper.mp4', 93: 'media/christmas-tree-in-the-suitcase.mp4', 105: 'media/grandma-aileen-and-the-kitchen-spider.mp4', 69: 'media/mom-in-one-paragraph.mp4' };
 
 function fmt(sec) {
   sec = Math.max(0, Math.round(sec));
@@ -820,7 +820,7 @@ async function ensureSearchIndex() {
   try {
     searchIndex = await new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open('GET', 'data/search-index.json?v=9', true);
+      xhr.open('GET', 'data/search-index.json?v=10', true);
       xhr.onload = () => {
         if (xhr.status === 200 || xhr.status === 0) {
           try { resolve(JSON.parse(xhr.responseText)); } catch (e) { reject(e); }
