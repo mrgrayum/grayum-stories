@@ -238,7 +238,12 @@ function finishCurrent() {
   const item = cur.item;
   markListened(item);
   if (cur.context === 'single') {
-    // Single play (e.g. the Fact of the Day hero): stop here, never advance.
+    // Single play (e.g. the Fact of the Day hero): never advance to another
+    // story — but Repeat still replays this story, same as a Stories play.
+    if (item.kind === 'story' && (S.storyMode || 'order') === 'repeat') {
+      const st = storyById.get(item.id);
+      if (st) { playItem(storyItem(st), { context: 'single', startAt: st.start, resume: false }); return; }
+    }
     restAtEnd(item);
     return;
   }
@@ -646,7 +651,9 @@ function updateNavButtons() {
     const intoItem = cur.phase === 'main'
       ? audio.currentTime - (item.kind === 'story' ? item.freshStart : 0) : 0;
     if (cur.context === 'single') {
-      // Fact of the Day single play: there is no next or previous by design.
+      // Fact of the Day single play: no next or previous by design — except
+      // Repeat mode, where Next restarts this story.
+      if (item.kind === 'story' && (S.storyMode || 'order') === 'repeat') canNext = true;
     } else if (cur.context === 'queue' && queueMode) {
       const idx = S.queue.indexOf(item.id);
       canNext = idx >= 0 ? idx < S.queue.length - 1 : S.queue.length > 0;
@@ -736,7 +743,14 @@ function queueAdvance() {
 
 function nextAction() {
   if (!cur) return;
-  if (cur.context === 'single') return; // single play never advances to another item
+  if (cur.context === 'single') {
+    // Single play never advances to another item; in Repeat mode Next restarts this story.
+    if (cur.item.kind === 'story' && (S.storyMode || 'order') === 'repeat') {
+      const st = storyById.get(cur.item.id);
+      if (st) playItem(storyItem(st), { context: 'single', startAt: st.start, resume: false });
+    }
+    return;
+  }
   if (cur.context === 'queue' && queueMode) { queueAdvance(); return; }
   const item = cur.item;
   if (item.kind === 'story') {
@@ -824,7 +838,7 @@ async function ensureSearchIndex() {
   try {
     searchIndex = await new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open('GET', 'data/search-index.json?v=13', true);
+      xhr.open('GET', 'data/search-index.json?v=14', true);
       xhr.onload = () => {
         if (xhr.status === 200 || xhr.status === 0) {
           try { resolve(JSON.parse(xhr.responseText)); } catch (e) { reject(e); }
