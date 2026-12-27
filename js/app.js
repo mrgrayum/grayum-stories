@@ -76,6 +76,30 @@ function itemForKey(key) {
 const audio = new Audio();
 audio.preload = 'auto';
 
+/* A silent second element that warms the browser cache for a story's track
+ * file while its host intro plays, so the story starts right when the intro
+ * ends instead of pausing to fetch a big file and seek into it. */
+const preloader = new Audio();
+preloader.preload = 'auto';
+let warmedKey = null;
+function warmStorySrc(item, startAt) {
+  if (!item || !item.src) return;
+  if (warmedKey === item.key) return;
+  warmedKey = item.key;
+  preloader.src = item.src;
+  preloader.load();
+  const seekWhenReady = () => {
+    preloader.removeEventListener('loadedmetadata', seekWhenReady);
+    if (warmedKey !== item.key) return;
+    try { preloader.currentTime = Math.min(startAt, Math.max(0, (preloader.duration || startAt + 1) - 0.2)); } catch (e) {}
+  };
+  preloader.addEventListener('loadedmetadata', seekWhenReady);
+}
+function stopWarm() {
+  warmedKey = null;
+  try { preloader.removeAttribute('src'); preloader.load(); } catch (e) {}
+}
+
 let cur = null;        // { item, phase:'intro'|'main', bounded, atEnd, context:'section'|'queue'|'single', section, stopped }
 let queueMode = false;
 let pendingSeek = null;
@@ -119,7 +143,9 @@ function playItem(item, opts) {
     cur.phase = 'intro';
     setSrc(introSrc(item.id));
     audio.play().catch(() => {});
+    warmStorySrc(item, startAt); // fetch the story's track position during the intro
   } else {
+    stopWarm();
     startMain(startAt);
   }
   showPlayer();
@@ -838,7 +864,7 @@ async function ensureSearchIndex() {
   try {
     searchIndex = await new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open('GET', 'data/search-index.json?v=14', true);
+      xhr.open('GET', 'data/search-index.json?v=16', true);
       xhr.onload = () => {
         if (xhr.status === 200 || xhr.status === 0) {
           try { resolve(JSON.parse(xhr.responseText)); } catch (e) { reject(e); }
@@ -1015,7 +1041,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 window.addEventListener('beforeunload', savePosition);
 
 /* ---------------- init ---------------- */
-window.GS_APP = { audio, getCur: () => cur, state: S, playItem, storyItem, episodeItem, trackItem };
+window.GS_APP = { audio, preloader, getWarmedKey: () => warmedKey, getCur: () => cur, state: S, playItem, storyItem, episodeItem, trackItem };
 $('p-speed').value = String(S.speed || 1);
 renderModeControl();
 renderFact();
