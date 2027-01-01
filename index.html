@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Grayum Stories — Walt &amp; Henry, Talk About Growing Up</title>
 <meta name="description" content="In August 2020, brothers Walt and Henry Grayum sat down at a kitchen table in Ames, Iowa and recorded everything they could remember. These are their stories.">
-<link rel="stylesheet" href="styles.css?v=16">
+<link rel="stylesheet" href="styles.css?v=17">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23e8b34b'/%3E%3Cpolygon points='40,32 72,50 40,68' fill='%23121212'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -196,13 +196,34 @@
       <span>Intros</span>
       <span class="switch"><input type="checkbox" data-intros-toggle checked><span class="track-ui"></span></span>
     </label>
+    <button id="p-sleep" class="sleep-btn" aria-label="Sleep timer" title="Sleep timer">Sleep</button>
   </div>
 </div>
 
+<div id="sleep-scrim" class="scrim" hidden></div>
+<aside id="sleep-panel" class="queue-panel" hidden aria-label="Sleep timer">
+  <div class="queue-head">
+    <h2>Sleep timer</h2>
+    <button id="sleep-close" class="icon-btn" aria-label="Close">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="5" x2="19" y2="19"/><line x1="19" y1="5" x2="5" y2="19"/></svg>
+    </button>
+  </div>
+  <div class="sleep-options">
+    <button class="sleep-opt" data-sleep="5">5 minutes</button>
+    <button class="sleep-opt" data-sleep="10">10 minutes</button>
+    <button class="sleep-opt" data-sleep="15">15 minutes</button>
+    <button class="sleep-opt" data-sleep="30">30 minutes</button>
+    <button class="sleep-opt" data-sleep="45">45 minutes</button>
+    <button class="sleep-opt" data-sleep="60">1 hour</button>
+    <button class="sleep-opt" data-sleep="end" id="sleep-end-opt">End of episode</button>
+    <button class="sleep-opt" data-sleep="off">Off</button>
+  </div>
+</aside>
+
 <div id="toast" class="toast" hidden></div>
 
-<script src="js/data.js?v=16"></script>
-<script src="js/daily.js?v=16"></script>
-<script src="js/app.js?v=16"></script>
+<script src="js/data.js?v=17"></script>
+<script src="js/daily.js?v=17"></script>
+<script src="js/app.js?v=17"></script>
 </body>
 </html>

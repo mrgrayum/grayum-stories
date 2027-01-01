@@ -100,6 +100,61 @@ function stopWarm() {
   try { preloader.removeAttribute('src'); preloader.load(); } catch (e) {}
 }
 
+/* ---------------- sleep timer (Spotify-style) ----------------
+ * Choice is minutes (5/10/15/30/45/60), 'end' (stop when the current item
+ * finishes instead of advancing), or off. Minute timers count real time and
+ * pause whatever is playing when they run out, even across item changes. */
+let sleepEndsAt = null;  // epoch ms when a minute timer expires
+let sleepAtEnd = false;  // stop at the end of the current item
+let sleepTick = null;
+function setSleepTimer(choice) {
+  sleepAtEnd = choice === 'end';
+  sleepEndsAt = (typeof choice === 'number' && choice > 0) ? Date.now() + choice * 60000 : null;
+  if (sleepTick) { clearInterval(sleepTick); sleepTick = null; }
+  if (sleepEndsAt) sleepTick = setInterval(sleepTickFn, 500);
+  updateSleepUI();
+}
+function sleepTickFn() {
+  if (!sleepEndsAt) return;
+  if (Date.now() >= sleepEndsAt) {
+    setSleepTimer(null);
+    savePosition();
+    audio.pause();
+    updatePlayerUI();
+    return;
+  }
+  updateSleepUI();
+}
+function fmtCountdown(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+function updateSleepUI() {
+  const btn = $('p-sleep');
+  if (!btn) return;
+  const active = !!sleepEndsAt || sleepAtEnd;
+  btn.classList.toggle('active', active);
+  btn.textContent = sleepEndsAt ? 'Sleep ' + fmtCountdown(sleepEndsAt - Date.now())
+    : sleepAtEnd ? 'Sleep · end' : 'Sleep';
+  document.querySelectorAll('.sleep-opt').forEach(o => {
+    const v = o.getAttribute('data-sleep');
+    const on = sleepAtEnd ? v === 'end'
+      : sleepEndsAt ? (v !== 'off' && v !== 'end' && Math.abs(sleepEndsAt - Date.now() - Number(v) * 60000) < 30000)
+      : v === 'off';
+    o.classList.toggle('active', !!on);
+  });
+}
+function openSleep() {
+  closeQueue();
+  const kind = cur && cur.item ? cur.item.kind : 'episode';
+  $('sleep-end-opt').textContent = kind === 'story' ? 'End of story'
+    : kind === 'track' ? 'End of recording' : 'End of episode';
+  updateSleepUI();
+  $('sleep-panel').hidden = false;
+  $('sleep-scrim').hidden = false;
+}
+function closeSleep() { $('sleep-panel').hidden = true; $('sleep-scrim').hidden = true; }
+
 let cur = null;        // { item, phase:'intro'|'main', bounded, atEnd, context:'section'|'queue'|'single', section, stopped }
 let queueMode = false;
 let pendingSeek = null;
@@ -114,6 +169,10 @@ function sectionOf(item) {
 
 function playItem(item, opts) {
   opts = opts || {};
+  // Starting something new cancels an end-of-item sleep timer (a minute
+  // timer keeps counting). finishCurrent checks sleepAtEnd before it ever
+  // advances here, so this never eats a timer that just fired.
+  if (sleepAtEnd) { sleepAtEnd = false; updateSleepUI(); }
   // In Shuffle mode, remember where we came from so Previous can walk back.
   if (cur && cur.item && cur.item.kind === 'story' && item.kind === 'story' &&
       cur.item.id !== item.id && (opts.context || 'section') === 'section' &&
@@ -260,9 +319,16 @@ function prevInSection(item) {
 
 /* The current item finished (story reached its window end, or file ended). */
 function finishCurrent() {
-  if (!cur) return;
+  if (!cur || cur.atEnd) return; // restAtEnd's seek re-fires timeupdate; finishing twice must not advance
   const item = cur.item;
   markListened(item);
+  if (sleepAtEnd) {
+    // Sleep timer: stop here instead of advancing, whatever the mode.
+    sleepAtEnd = false;
+    updateSleepUI();
+    restAtEnd(item);
+    return;
+  }
   if (cur.context === 'single') {
     // Single play (e.g. the Fact of the Day hero): never advance to another
     // story — but Repeat still replays this story, same as a Stories play.
@@ -417,6 +483,7 @@ function showView(name) {
 }
 function goTab(name) {
   closeQueue(); // switching tabs always dismisses the Up next panel
+  closeSleep();
   currentTab = name;
   if (location.hash) history.pushState(null, '', location.pathname + location.search);
   showView(name);
@@ -864,7 +931,7 @@ async function ensureSearchIndex() {
   try {
     searchIndex = await new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open('GET', 'data/search-index.json?v=16', true);
+      xhr.open('GET', 'data/search-index.json?v=17', true);
       xhr.onload = () => {
         if (xhr.status === 200 || xhr.status === 0) {
           try { resolve(JSON.parse(xhr.responseText)); } catch (e) { reject(e); }
@@ -981,6 +1048,14 @@ $('btn-queue').addEventListener('click', openQueue);
 $('p-queue').addEventListener('click', openQueue);
 $('queue-close').addEventListener('click', closeQueue);
 $('queue-scrim').addEventListener('click', closeQueue);
+$('p-sleep').addEventListener('click', openSleep);
+$('sleep-close').addEventListener('click', closeSleep);
+$('sleep-scrim').addEventListener('click', closeSleep);
+document.querySelectorAll('.sleep-opt').forEach(o => o.addEventListener('click', () => {
+  const v = o.getAttribute('data-sleep');
+  setSleepTimer(v === 'off' ? null : v === 'end' ? 'end' : Number(v));
+  closeSleep();
+}));
 $('queue-play').addEventListener('click', playQueue);
 $('queue-clear').addEventListener('click', clearQueue);
 $('story-back').addEventListener('click', closeStory);
@@ -1041,7 +1116,8 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 window.addEventListener('beforeunload', savePosition);
 
 /* ---------------- init ---------------- */
-window.GS_APP = { audio, preloader, getWarmedKey: () => warmedKey, getCur: () => cur, state: S, playItem, storyItem, episodeItem, trackItem };
+window.GS_APP = { audio, preloader, getWarmedKey: () => warmedKey, getCur: () => cur, state: S, playItem, storyItem, episodeItem, trackItem,
+  setSleepTimer, getSleepState: () => ({ endsAt: sleepEndsAt, atEnd: sleepAtEnd }) };
 $('p-speed').value = String(S.speed || 1);
 renderModeControl();
 renderFact();
